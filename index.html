@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Time-lapse kamera</title>
+<style>
+/* Layout: jeden stĺpec kariet, zhora nadol v poradí práce: kamera, interval, popisok, štart, snímky. */
+:root{
+  --bg:#f3f5f4;--panel:#ffffff;--ink:#16211f;--muted:#5d6b68;--line:#d5dcda;
+  --accent:#0f766e;--accent-ink:#ffffff;--warn:#b45309;--bad:#b42318;--ok:#15803d;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0e1514;--panel:#161f1e;--ink:#e6eeec;--muted:#93a39f;--line:#2a3735;
+  --accent:#2dd4bf;--accent-ink:#06201d;--warn:#fbbf24;--bad:#f87171;--ok:#4ade80;color-scheme:dark}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 var(--sans);padding:12px 16px 80px;max-width:640px;margin:0 auto}
+h1{font-size:1.25rem;margin:8px 0 2px}
+h2{font-size:1rem;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+h2 .n{background:var(--accent);color:var(--accent-ink);border-radius:50%;width:22px;height:22px;display:inline-grid;place-items:center;font-size:.8rem}
+.sub{color:var(--muted);margin:0 0 12px;font-size:.9rem}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin:0 0 12px;display:flex;flex-direction:column;gap:10px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.row>*{min-width:0}
+label{font-size:.85rem;color:var(--muted);display:flex;flex-direction:column;gap:3px;flex:1 1 120px}
+label.chk{flex-direction:row;align-items:center;gap:8px;color:var(--ink);font-size:.95rem;flex:1 1 140px}
+input,select,button,textarea{font:inherit;color:var(--ink)}
+input[type=text],input[type=number],select{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px;width:100%}
+input[type=range]{width:100%;accent-color:var(--accent)}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--accent)}
+button{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;cursor:pointer;min-height:44px}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+button.big{width:100%;min-height:54px;font-size:1.05rem}
+button.arm{background:var(--bad);color:#fff;border-color:var(--bad)}
+button.chip{min-height:36px;padding:6px 10px;font-size:.85rem}
+button:disabled,input:disabled,select:disabled{opacity:.5;cursor:not-allowed}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.preview{position:relative;background:#000;border-radius:8px;overflow:hidden;aspect-ratio:4/3}
+.preview video{width:100%;height:100%;object-fit:contain;display:block}
+.preview .ph{position:absolute;inset:0;display:grid;place-items:center;color:#9aa;font-size:.9rem;text-align:center;padding:12px}
+#runCard .preview{aspect-ratio:16/9}
+.note{font-size:.85rem;color:var(--muted)}
+.warn{color:var(--warn)}.bad{color:var(--bad)}.ok{color:var(--ok)}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.sum{background:var(--bg);border:1px dashed var(--line);border-radius:8px;padding:10px;font-size:.92rem}
+.ctlgrp{border-top:1px solid var(--line);padding-top:8px;display:flex;flex-direction:column;gap:6px}
+.ctlgrp b{font-size:.9rem}
+.val{font-family:var(--mono);font-size:.85rem;color:var(--muted)}
+img.thumb{width:100%;border-radius:8px;background:#000;display:block}
+.stat{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.stat div{background:var(--bg);border-radius:8px;padding:8px 10px}
+.stat small{display:block;color:var(--muted);font-size:.75rem}
+.stat span{font-family:var(--mono);font-size:1.05rem;font-variant-numeric:tabular-nums}
+details summary{cursor:pointer;color:var(--accent);font-size:.9rem;min-height:32px}
+details p,details li{font-size:.88rem;color:var(--muted);margin:4px 0}
+#dim{position:fixed;inset:0;background:#000;color:#444;z-index:50;display:none;flex-direction:column;align-items:center;justify-content:center;gap:8px;font-family:var(--mono);text-align:center}
+#dim.on{display:flex}
+#banner{border-color:var(--warn)}
+.hidden{display:none!important}
+progress{width:100%;height:10px;accent-color:var(--accent)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<h1>Time-lapse kamera</h1>
+<p class="sub">Pre bunkovú kultúru. Telefón na statív, na nabíjačku, appka musí ostať otvorená na popredí.</p>
+
+<div id="noSecure" class="card hidden" style="border-color:var(--bad)">
+  <b class="bad">Kamera nie je dostupná</b>
+  <span class="note">Prehliadač povolí kameru len na stránke s https:// (alebo na súbore otvorenom lokálne). Otvor appku z https adresy a v Chrome povoľ kameru.</span>
+</div>
+
+<div id="banner" class="card hidden">
+  <b>Nájdený predchádzajúci pokus</b>
+  <div id="bannerTxt" class="note"></div>
+  <div class="row">
+    <button id="btnResume" class="primary">Pokračovať v snímaní</button>
+    <button id="btnGoExport">Len stiahnuť snímky</button>
+  </div>
+</div>
+
+<!-- BEH -->
+<section id="runCard" class="card hidden" aria-live="polite">
+  <h2>Snímanie beží</h2>
+  <div class="stat">
+    <div><small>Stav</small><span id="rSt">-</span></div>
+    <div><small>Snímka</small><span id="rCnt">-</span></div>
+    <div><small>Uplynulo</small><span id="rEl">-</span></div>
+    <div><small>Ďalšia o</small><span id="rNext">-</span></div>
+    <div><small>Zaplnené úložisko</small><span id="rSize">-</span></div>
+    <div><small>Batéria</small><span id="rBat">-</span></div>
+  </div>
+  <div id="rWarn" class="note warn"></div>
+  <div id="runPrev"></div>
+  <img id="rImg" class="thumb hidden" alt="Posledná snímka">
+  <div class="row">
+    <button id="btnDim" class="primary" style="flex:1">Stlmiť obrazovku</button>
+    <button id="btnStop" style="flex:1">Zastaviť</button>
+  </div>
+  <div class="note">Stlmenie nechá obrazovku čiernu (šetrí batériu na OLED). Snímanie ide ďalej. Ťukni na čiernu plochu a vrátiš sa.</div>
+</section>
+
+<!-- 1 KAMERA -->
+<section class="card" id="camCard">
+  <h2><span class="n">1</span>Kamera</h2>
+  <div class="preview"><video id="vid" playsinline muted></video><div class="ph" id="vidPh">Kamera je vypnutá</div></div>
+  <div class="row">
+    <label>Kamera
+      <select id="facing"><option value="environment">Zadná</option><option value="user">Predná</option></select>
+    </label>
+    <label>Rozlíšenie
+      <select id="res">
+        <option value="1280x720">1280×720 (malé súbory)</option>
+        <option value="1920x1080" selected>1920×1080</option>
+        <option value="3840x2160">3840×2160 (4K)</option>
+      </select>
+    </label>
+  </div>
+  <div class="row">
+    <label>Kvalita JPEG: <span id="qLab" class="mono">85</span> %
+      <input type="range" id="quality" min="50" max="100" value="85">
+    </label>
+    <label class="chk"><input type="checkbox" id="usePhoto"> Fotorežim (plné rozlíšenie senzora, môže cvaknúť)</label>
+  </div>
+  <button id="btnCam" class="primary">Zapnúť kameru</button>
+  <div id="capSum" class="note"></div>
+  <div id="ctl"></div>
+  <div class="row">
+    <button id="btnLock" class="hidden">Zamknúť fokus, expozíciu a vyváženie bielej</button>
+    <button id="btnTest" class="hidden">Testovacia snímka</button>
+  </div>
+  <div id="lockOut" class="note mono"></div>
+  <img id="testImg" class="thumb hidden" alt="Testovacia snímka">
+  <details>
+    <summary>Prečo zamykať fokus a expozíciu</summary>
+    <p>Automatika po hodinách mení ostrosť a jas podľa toho, čo sa v zábere pohne (bubliny, kondenzát, tieň ruky). Na videu to potom bliká a bunky „plávajú" mimo ostrosť. Ostri na bunky, zamkni a nechaj.</p>
+    <p>Ktoré ovládače tu uvidíš, závisí od telefónu a Chrome. Čo telefón nepodporuje, appka neukáže.</p>
+  </details>
+</section>
+
+<!-- 2 INTERVAL -->
+<section class="card" id="ivCard">
+  <h2><span class="n">2</span>Interval a trvanie</h2>
+  <div class="note">Návrhy (uprav podľa pokusu):</div>
+  <div class="row" id="presets">
+    <button class="chip" data-iv="10" data-ivu="m" data-du="48" data-duu="h">Rast buniek</button>
+    <button class="chip" data-iv="15" data-ivu="m" data-du="24" data-duu="h">Scratch / migrácia</button>
+    <button class="chip" data-iv="5" data-ivu="m" data-du="24" data-duu="h">Pohyb, killing</button>
+    <button class="chip" data-iv="1" data-ivu="h" data-du="7" data-duu="d">Kolónie, organoidy</button>
+    <button class="chip" data-iv="5" data-ivu="s" data-du="1" data-duu="m">Test</button>
+  </div>
+  <div class="row">
+    <label>Snímať každých
+      <input type="number" id="ivVal" min="1" step="any" value="5" inputmode="decimal">
+    </label>
+    <label>&nbsp;
+      <select id="ivUnit"><option value="s">sekúnd</option><option value="m" selected>minút</option><option value="h">hodín</option></select>
+    </label>
+  </div>
+  <div class="row">
+    <label>Celkové trvanie
+      <input type="number" id="duVal" min="1" step="any" value="24" inputmode="decimal">
+    </label>
+    <label>&nbsp;
+      <select id="duUnit"><option value="m">minút</option><option value="h" selected>hodín</option><option value="d">dní</option></select>
+    </label>
+  </div>
+  <div class="row">
+    <label>Začať
+      <select id="delay">
+        <option value="0">hneď</option>
+        <option value="1">o 1 minútu</option>
+        <option value="5">o 5 minút</option>
+        <option value="15">o 15 minút</option>
+        <option value="30">o 30 minút</option>
+        <option value="60">o 1 hodinu</option>
+      </select>
+    </label>
+  </div>
+  <div id="ivSum" class="sum"></div>
+</section>
+
+<!-- 3 POPISOK -->
+<section class="card" id="stCard">
+  <h2><span class="n">3</span>Pokus a popisok na snímke</h2>
+  <label>Názov pokusu
+    <input type="text" id="expName" placeholder="napr. RPMI-8226 + CFZ, jamka B3" maxlength="60">
+  </label>
+  <label>Poznámka (uloží sa do súboru s nastaveniami)
+    <input type="text" id="expNote" placeholder="napr. 10× objektív, 37 °C, 5 % CO2" maxlength="200">
+  </label>
+  <div class="row">
+    <label class="chk"><input type="checkbox" id="sName" checked> Názov</label>
+    <label class="chk"><input type="checkbox" id="sDate" checked> Dátum a čas</label>
+    <label class="chk"><input type="checkbox" id="sElap" checked> Uplynulý čas T+</label>
+    <label class="chk"><input type="checkbox" id="sNum" checked> Číslo snímky</label>
+  </div>
+  <label>Vlastný text (zväčšenie, merítko, ošetrenie)
+    <input type="text" id="sCustom" placeholder="napr. 10x, 100 µm" maxlength="60">
+  </label>
+  <div class="row">
+    <label>Umiestnenie
+      <select id="sPos"><option value="tl">Vľavo hore</option><option value="tr">Vpravo hore</option><option value="bl" selected>Vľavo dole</option><option value="br">Vpravo dole</option></select>
+    </label>
+    <label>Veľkosť písma: <span id="sSizeLab" class="mono">2.6</span> %
+      <input type="range" id="sSize" min="1.5" max="6" step="0.1" value="2.6">
+    </label>
+  </div>
+</section>
+
+<!-- 4 START -->
+<section class="card" id="goCard">
+  <h2><span class="n">4</span>Spustiť</h2>
+  <ul class="note" style="margin:0;padding-left:18px">
+    <li>Telefón na nabíjačke a pevne uchytený.</li>
+    <li>Nedávaj ho do inkubátora (37 °C, vlhkosť a batéria sa nemajú). Snímaj cez sklo dvierok alebo pri mikroskope.</li>
+    <li>Stabilné osvetlenie, bez blesku.</li>
+    <li>Nezatváraj kartu a nevypínaj obrazovku zámkom.</li>
+  </ul>
+  <button id="btnStart" class="primary big">Spustiť time-lapse</button>
+  <div id="startMsg" class="note"></div>
+</section>
+
+<!-- SNÍMKY -->
+<section class="card hidden" id="expCard">
+  <h2>Snímky a export</h2>
+  <div id="expSum" class="sum"></div>
+  <label>Prehliadač snímok: <span id="scrubLab" class="mono"></span>
+    <input type="range" id="scrub" min="0" max="0" value="0">
+  </label>
+  <img id="scrubImg" class="thumb" alt="Uložená snímka">
+  <div class="row">
+    <label>Snímok v jednom ZIP
+      <select id="partSize"><option>100</option><option selected>250</option><option>500</option><option>1000</option></select>
+    </label>
+  </div>
+  <div id="parts" class="row"></div>
+  <progress id="zipProg" class="hidden" max="1" value="0"></progress>
+  <div class="note">ZIP obsahuje JPEG snímky, <span class="mono">log.csv</span> s presnými časmi a <span class="mono">nastavenia.json</span>. Číslovanie <span class="mono">frame_000001.jpg</span> sedí pre ffmpeg alebo Fiji (Import → Image Sequence).</div>
+  <div class="row">
+    <label>FPS videa
+      <select id="fps"><option>10</option><option>15</option><option selected>24</option><option>30</option></select>
+    </label>
+    <button id="btnVideo" style="flex:1 1 160px">Vytvoriť video</button>
+  </div>
+  <progress id="vidProg" class="hidden" max="1" value="0"></progress>
+  <div id="vidMsg" class="note">Video sa skladá v reálnom čase (snímky ÷ FPS) a karta musí ostať otvorená.</div>
+  <button id="btnClear">Vymazať všetky snímky z telefónu</button>
+</section>
+
+<div id="dim"><div id="dimT" style="font-size:1.4rem"></div><div id="dimS"></div><div style="margin-top:20px;font-size:.8rem">ťukni pre zobrazenie</div></div>
+
+<canvas id="cv" class="hidden"></canvas>
+
+<script>
+'use strict';
+const $=s=>document.querySelector(s);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const pad=(n,l=2)=>String(n).padStart(l,'0');
+const fmtDT=t=>{const d=new Date(t);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+' '+pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds())};
+const fmtEl=ms=>{ms=Math.max(0,Math.round(ms/1000));return Math.floor(ms/3600)+':'+pad(Math.floor(ms/60)%60)+':'+pad(ms%60)};
+const fmtDur=ms=>{const s=Math.round(ms/1000);if(s<60)return s+' s';if(s<3600)return Math.round(s/60)+' min';if(s<172800)return (s/3600).toFixed(s%3600?1:0)+' h';return (s/86400).toFixed(1)+' dní'};
+const fmtMB=b=>b>=1e9?(b/1e9).toFixed(2)+' GB':(b/1e6).toFixed(0)+' MB';
+
+/* ---------- IndexedDB ---------- */
+let dbp;
+const db=()=>dbp||(dbp=new Promise((res,rej)=>{
+  const r=indexedDB.open('tl-cam',1);
+  r.onupgradeneeded=()=>{r.result.createObjectStore('frames',{keyPath:'n'});r.result.createObjectStore('meta')};
+  r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);
+}));
+const tx=async(st,mode,fn)=>{const d=await db();return new Promise((res,rej)=>{
+  const t=d.transaction(st,mode);const rq=fn(t.objectStore(st));
+  t.oncomplete=()=>res(rq&&rq.result);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error);
+})};
+async function frameIndex(){ // [{n,t,size}] bez načítania dát
+  const d=await db();
+  return new Promise((res,rej)=>{
+    const out=[];const rq=d.transaction('frames','readonly').objectStore('frames').openCursor();
+    rq.onsuccess=()=>{const c=rq.result;if(c){const v=c.value;out.push({n:v.n,t:v.t,size:v.size});c.continue()}else res(out)};
+    rq.onerror=()=>rej(rq.error);
+  });
+}
+const getFrame=n=>tx('frames','readonly',s=>s.get(n));
+const getMeta=()=>tx('meta','readonly',s=>s.get('session'));
+const putMeta=m=>tx('meta','readwrite',s=>s.put(m,'session'));
+
+/* ---------- Stav ---------- */
+const S={stream:null,track:null,caps:{},lockAdv:{},run:null,wl:null,restarting:false,ic:null,index:[],meta:null};
+const vid=$('#vid'),cv=$('#cv');
+
+/* ---------- Kamera ---------- */
+async function startCam(){
+  stopCam();
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('Prehliadač nemá prístup ku kamere.');
+  const [w,h]=$('#res').value.split('x').map(Number);
+  const mk=async v=>navigator.mediaDevices.getUserMedia({video:v,audio:false});
+  try{S.stream=await mk({facingMode:{ideal:$('#facing').value},width:{ideal:w},height:{ideal:h}})}
+  catch(e){if(e.name==='NotAllowedError')throw e;S.stream=await mk(true)}
+  S.track=S.stream.getVideoTracks()[0];
+  vid.srcObject=S.stream;await vid.play().catch(()=>{});
+  $('#vidPh').classList.add('hidden');
+  S.caps=S.track.getCapabilities?S.track.getCapabilities():{};
+  S.ic=window.ImageCapture?new ImageCapture(S.track):null;
+  if(Object.keys(S.lockAdv).length)await reapplyLock();
+  buildControls();
+  $('#btnCam').textContent='Vypnúť kameru';
+  $('#btnTest').classList.remove('hidden');
+}
+function stopCam(){
+  if(S.stream)S.stream.getTracks().forEach(t=>t.stop());
+  S.stream=null;S.track=null;vid.srcObject=null;
+  $('#vidPh').classList.remove('hidden');
+  $('#btnCam').textContent='Zapnúť kameru';
+}
+const ap=async adv=>{try{await S.track.applyConstraints({advanced:[adv]});return true}catch(e){return false}};
+async function reapplyLock(){
+  for(const g of Object.values(S.lockAdv))await ap(g);
+}
+
+/* Ovládače podľa toho, čo telefón hlási */
+const GROUPS=[
+  {id:'focus',title:'Fokus',mode:'focusMode',sliders:[{k:'focusDistance',l:'Vzdialenosť ostrenia',fmt:v=>(+v).toFixed(2)}]},
+  {id:'exp',title:'Expozícia',mode:'exposureMode',sliders:[
+    {k:'exposureTime',l:'Expozičný čas',fmt:v=>{const s=v*1e-4;return s<1?'1/'+Math.round(1/s)+' s':s.toFixed(2)+' s'}},
+    {k:'iso',l:'ISO',fmt:v=>Math.round(v)},
+    {k:'exposureCompensation',l:'Korekcia expozície (EV)',fmt:v=>(+v).toFixed(1),auto:true}]},
+  {id:'wb',title:'Vyváženie bielej',mode:'whiteBalanceMode',sliders:[{k:'colorTemperature',l:'Teplota (K)',fmt:v=>Math.round(v)}]},
+  {id:'zoom',title:'Priblíženie',sliders:[{k:'zoom',l:'Zoom',fmt:v=>(+v).toFixed(1)+'×',always:true}]}
+];
+function buildControls(){
+  const c=S.caps,box=$('#ctl');box.innerHTML='';
+  const sup=[];
+  GROUPS.forEach(g=>{
+    const modes=g.mode&&c[g.mode]?c[g.mode]:[];
+    const canManual=modes.includes&&modes.includes('manual');
+    const sl=g.sliders.filter(s=>c[s.k]&&c[s.k].max!=null&&c[s.k].max>c[s.k].min);
+    if(!canManual&&!sl.length)return;
+    if(g.mode)sup.push(g.title+(canManual?' ✓':' (len čiastočne)'));
+    else sup.push(g.title+' ✓');
+    const wrap=document.createElement('div');wrap.className='ctlgrp';
+    wrap.innerHTML='<b>'+g.title+'</b>';
+    let sel=null;
+    if(canManual){
+      sel=document.createElement('select');sel.id='m_'+g.id;
+      const auto=modes.includes('continuous')?'continuous':modes[0];
+      sel.innerHTML='<option value="'+auto+'">Automaticky</option><option value="manual">Ručne (zamknúť)</option>';
+      sel.onchange=async()=>{
+        const adv={};adv[g.mode]=sel.value;
+        if(sel.value==='manual'){const s=S.track.getSettings();g.sliders.forEach(x=>{if(s[x.k]!=null&&c[x.k])adv[x.k]=s[x.k]})}
+        if(await ap(adv)){if(sel.value==='manual')S.lockAdv[g.id]=adv;else delete S.lockAdv[g.id];syncSliders()}
+      };
+      wrap.appendChild(sel);
+    }
+    sl.forEach(s=>{
+      if(s.auto&&canManual){/* EV len pri automatike */}
+      const lab=document.createElement('label');
+      const cap=c[s.k];
+      lab.innerHTML=s.l+': <span class="val" id="v_'+s.k+'"></span><input type="range" id="r_'+s.k+'" min="'+cap.min+'" max="'+cap.max+'" step="'+(cap.step||(cap.max-cap.min)/100)+'">';
+      const inp=lab.querySelector('input'),out=lab.querySelector('.val');
+      const cur=S.track.getSettings()[s.k];
+      if(cur!=null){inp.value=cur;out.textContent=s.fmt(cur)}
+      inp.oninput=async()=>{
+        const v=+inp.value;out.textContent=s.fmt(v);
+        const adv={};
+        if(g.mode&&canManual&&!s.auto&&!s.always){
+          if(sel.value!=='manual'){sel.value='manual'}
+          adv[g.mode]='manual';
+        }
+        adv[s.k]=v;
+        if(await ap(adv)){
+          if(adv[g.mode]==='manual')S.lockAdv[g.id]=Object.assign(S.lockAdv[g.id]||{},adv);
+          else S.lockAdv[g.id+'_'+s.k]=adv;
+        }
+      };
+      lab.id='lb_'+s.k;
+      wrap.appendChild(lab);
+    });
+    box.appendChild(wrap);
+  });
+  $('#capSum').textContent=sup.length?'Telefón podporuje: '+sup.join(', ')+'.':'Tento telefón cez prehliadač neponúka ručné ovládanie. Appka bude snímať s automatikou.';
+  $('#btnLock').classList.toggle('hidden',!sup.length);
+}
+function syncSliders(){
+  const s=S.track.getSettings();
+  GROUPS.forEach(g=>g.sliders.forEach(x=>{
+    const i=$('#r_'+x.k),o=$('#v_'+x.k);
+    if(i&&s[x.k]!=null){i.value=s[x.k];o.textContent=x.fmt(s[x.k])}
+  }));
+}
+async function lockAll(){
+  const c=S.caps,btn=$('#btnLock');btn.disabled=true;btn.textContent='Ostrím a zamykám…';
+  const modes=k=>c[k]||[];
+  const af=modes('focusMode').includes('single-shot')?'single-shot':modes('focusMode').includes('continuous')?'continuous':null;
+  if(af)await ap({focusMode:af});
+  if(modes('exposureMode').includes('continuous'))await ap({exposureMode:'continuous'});
+  if(modes('whiteBalanceMode').includes('continuous'))await ap({whiteBalanceMode:'continuous'});
+  await sleep(2500);
+  const s=S.track.getSettings();
+  const done=[];
+  const lockGrp=async(id,mode,keys,name)=>{
+    if(!modes(mode).includes('manual'))return;
+    const adv={};adv[mode]='manual';keys.forEach(k=>{if(s[k]!=null&&c[k])adv[k]=s[k]});
+    if(await ap(adv)){S.lockAdv[id]=adv;done.push(name);const m=$('#m_'+id);if(m)m.value='manual'}
+  };
+  await lockGrp('focus','focusMode',['focusDistance'],'fokus');
+  await lockGrp('exp','exposureMode',['exposureTime','iso'],'expozícia');
+  await lockGrp('wb','whiteBalanceMode',['colorTemperature'],'vyváženie bielej');
+  syncSliders();
+  const f=S.track.getSettings();
+  $('#lockOut').textContent=done.length?('Zamknuté: '+done.join(', ')+(f.focusDistance!=null?' · fokus '+(+f.focusDistance).toFixed(2):'')+(f.iso!=null?' · ISO '+Math.round(f.iso):'')+(f.exposureTime!=null?' · 1/'+Math.round(1e4/f.exposureTime)+' s':'')+(f.colorTemperature!=null?' · '+Math.round(f.colorTemperature)+' K':'')):'Nič sa nepodarilo zamknúť, telefón to cez prehliadač nepodporuje.';
+  btn.disabled=false;btn.textContent='Zamknúť fokus, expozíciu a vyváženie bielej';
+}
+
+/* ---------- Konfigurácia ---------- */
+function readCfg(){
+  const U={s:1,m:60,h:3600,d:86400};
+  const iv=Math.max(1,+$('#ivVal').value||1)*U[$('#ivUnit').value]*1000;
+  const du=Math.max(1,+$('#duVal').value||1)*U[$('#duUnit').value]*1000;
+  return{
+    iv,du,N:Math.floor(du/iv)+1,
+    name:$('#expName').value.trim(),note:$('#expNote').value.trim(),
+    sName:$('#sName').checked,sDate:$('#sDate').checked,sElap:$('#sElap').checked,sNum:$('#sNum').checked,
+    custom:$('#sCustom').value.trim(),pos:$('#sPos').value,size:+$('#sSize').value,
+    q:(+$('#quality').value)/100,usePhoto:$('#usePhoto').checked&&!!S.ic
+  };
+}
+function updateSummary(){
+  const c=readCfg();
+  let bpf=null;
+  if(S.run&&S.run.count>0)bpf=S.run.bytes/S.run.count;
+  else if(S.index.length)bpf=S.index.reduce((a,b)=>a+b.size,0)/S.index.length;
+  else{const [w,h]=$('#res').value.split('x').map(Number);bpf=w*h*0.3*(c.q*c.q);}
+  const tot=bpf*c.N;
+  let txt='<b>'+c.N+' snímok</b> za '+fmtDur(c.du)+', jedna každých '+fmtDur(c.iv)+'.<br>Odhad miesta: <b>'+fmtMB(tot)+'</b>';
+  txt+=bpf&&!(S.run&&S.run.count)&&!S.index.length?' (hrubý odhad podľa rozlíšenia)':'';
+  if(c.iv<5000)txt+='<br><span class="warn">Interval pod 5 s môže byť na slabších telefónoch nestabilný.</span>';
+  if(c.usePhoto&&c.iv<15000)txt+='<br><span class="warn">Fotorežim pri krátkom intervale spomaľuje. Vypni ho alebo daj dlhší interval.</span>';
+  $('#ivSum').innerHTML=txt;
+  $('#qLab').textContent=Math.round(c.q*100);
+  $('#sSizeLab').textContent=(+$('#sSize').value).toFixed(1);
+}
+['ivVal','ivUnit','duVal','duUnit','quality','res','usePhoto','sSize'].forEach(id=>$('#'+id).addEventListener('input',updateSummary));
+$('#presets').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  $('#ivVal').value=b.dataset.iv;$('#ivUnit').value=b.dataset.ivu;
+  $('#duVal').value=b.dataset.du;$('#duUnit').value=b.dataset.duu;updateSummary();
+});
+
+/* ---------- Snímka ---------- */
+function drawStamp(ctx,w,h,t,n,cfg,start){
+  const L=[];
+  if(cfg.sName&&cfg.name)L.push(cfg.name);
+  if(cfg.sDate)L.push(fmtDT(t));
+  if(cfg.sElap)L.push('T+ '+fmtEl(t-start));
+  if(cfg.sNum)L.push('#'+(n+1));
+  if(cfg.custom)L.push(cfg.custom);
+  if(!L.length)return;
+  const fs=Math.max(12,Math.round(h*cfg.size/100));
+  ctx.font='600 '+fs+'px ui-monospace,Menlo,Consolas,monospace';ctx.textBaseline='top';
+  const p=fs*.4;let tw=0;L.forEach(l=>tw=Math.max(tw,ctx.measureText(l).width));
+  const bw=tw+p*2,bh=L.length*fs*1.2+p*2;
+  const x=cfg.pos.includes('r')?w-bw-p:p,y=cfg.pos.includes('b')?h-bh-p:p;
+  ctx.fillStyle='rgba(0,0,0,.6)';ctx.fillRect(x,y,bw,bh);
+  ctx.fillStyle='#fff';L.forEach((l,i)=>ctx.fillText(l,x+p,y+p+i*fs*1.2));
+}
+async function grab(t,n,cfg,start){
+  let src=null,w,h;
+  if(cfg.usePhoto&&S.ic){try{src=await createImageBitmap(await S.ic.takePhoto());w=src.width;h=src.height}catch(e){src=null}}
+  if(!src){
+    if(vid.readyState<2||!vid.videoWidth)throw new Error('Kamera nedáva obraz');
+    src=vid;w=vid.videoWidth;h=vid.videoHeight;
+  }
+  cv.width=w;cv.height=h;
+  const ctx=cv.getContext('2d');ctx.drawImage(src,0,0,w,h);
+  if(src.close)src.close();
+  drawStamp(ctx,w,h,t,n,cfg,start);
+  return new Promise((res,rej)=>cv.toBlob(b=>b?res(b):rej(new Error('Nepodarilo sa uložiť JPEG')),'image/jpeg',cfg.q));
+}
+$('#btnTest').onclick=async()=>{
+  try{
+    const cfg=readCfg(),t=Date.now();
+    const b=await grab(t,0,cfg,t);
+    const img=$('#testImg');if(img.dataset.u)URL.revokeObjectURL(img.dataset.u);
+    img.dataset.u=URL.createObjectURL(b);img.src=img.dataset.u;img.classList.remove('hidden');
+    $('#lockOut').textContent=(cv.width+'×'+cv.height+' px, '+(b.size/1e6).toFixed(2)+' MB na snímku')+($('#lockOut').textContent&&$('#lockOut').textContent.startsWith('Zamknuté')?' · '+$('#lockOut').textContent:'');
+  }catch(e){$('#lockOut').textContent='Chyba: '+e.message}
+};
+
+/* ---------- Beh ---------- */
+async function wl(){try{if(navigator.wakeLock&&!document.hidden){S.wl=await navigator.wakeLock.request('screen')}}catch(e){}}
+function ev(msg){
+  const r=S.run;if(!r)return;
+  r.meta.events.push(fmtDT(Date.now())+' '+msg);
+  putMeta(r.meta).catch(()=>{});
+}
+function setUILock(on){
+  ['camCard','ivCard','stCard','goCard'].forEach(id=>{
+    $('#'+id).querySelectorAll('input,select,button').forEach(el=>{el.disabled=on});
+  });
+  $('#runCard').classList.toggle('hidden',!on);
+  const pv=$('.preview');
+  if(on)$('#runPrev').appendChild(pv);else $('#camCard').insertBefore(pv,$('#camCard h2').nextSibling);
+  document.querySelectorAll('#camCard,#ivCard,#stCard,#goCard').forEach(e=>e.classList.toggle('hidden',on));
+}
+async function startRun(resumeMeta){
+  const out=$('#startMsg');out.textContent='';
+  try{
+    if(!S.track)await startCam();
+    let meta;
+    if(resumeMeta){meta=resumeMeta;}
+    else{
+      const cfg=readCfg();
+      const delay=(+$('#delay').value)*60000;
+      const start=Date.now()+delay;
+      let settings={};try{settings=S.track.getSettings()}catch(e){}
+      meta=Object.assign({},cfg,{start,startedAt:Date.now(),finished:false,events:[],camSettings:settings,lock:S.lockAdv,ua:navigator.userAgent,res:$('#res').value});
+      await tx('frames','readwrite',s=>s.clear());
+      S.index=[];
+    }
+    if(meta.lock){S.lockAdv=meta.lock;await reapplyLock()}
+    const idx=await frameIndex();S.index=idx;
+    const last=idx.length?idx[idx.length-1].n:-1;
+    S.meta=meta;
+    S.run={meta,next:last+1,busy:false,missed:0,count:idx.length,bytes:idx.reduce((a,b)=>a+b.size,0),errs:0,timer:null,last:null};
+    if(resumeMeta)ev('Pokračovanie po prerušení od snímky '+(last+2));
+    meta.finished=false;await putMeta(meta);
+    try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+    await wl();
+    setUILock(true);$('#expCard').classList.add('hidden');
+    S.run.timer=setInterval(tick,250);tick();
+    initBattery();
+  }catch(e){
+    out.innerHTML='<span class="bad">'+(e.name==='NotAllowedError'?'Povoľ kameru v Chrome (ikona zámku pri adrese).':e.message)+'</span>';
+  }
+}
+async function tick(){
+  const r=S.run;if(!r)return;
+  const m=r.meta,now=Date.now();
+  uiRun(now);
+  if(document.hidden)return;
+  if(S.track&&S.track.readyState==='ended'&&!S.restarting){
+    S.restarting=true;ev('Kamera sa prerušila, obnovujem');
+    try{await startCam();ev('Kamera obnovená')}catch(e){ev('Obnova kamery zlyhala: '+e.message)}
+    S.restarting=false;
+  }
+  if(r.busy||S.restarting)return;
+  let skipped=0;
+  while(r.next<m.N&&now>=m.start+(r.next+1)*m.iv&&(r.next+1<m.N||now>=m.start+m.N*m.iv)){r.next++;skipped++} // slot už zmeškaný
+  if(skipped){r.missed+=skipped;ev('Zmeškaných snímok: '+skipped+' (stránka bola na pozadí alebo zaneprázdnená)')}
+  if(r.next>=m.N){return finishRun('Hotovo')}
+  if(now<m.start+r.next*m.iv)return;
+  r.busy=true;
+  const n=r.next,t=Date.now();
+  try{
+    const b=await grab(t,n,m,m.start);
+    await tx('frames','readwrite',s=>s.put({n,t,blob:b,size:b.size}));
+    r.count++;r.bytes+=b.size;r.last=b;
+    S.index.push({n,t,size:b.size});
+    showLast(b);
+  }catch(e){
+    r.errs++;ev('Chyba pri snímke '+(n+1)+': '+(e.message||e.name));
+    if(e.name==='QuotaExceededError'){r.next=n+1;r.busy=false;return finishRun('Úložisko je plné')}
+  }
+  r.next=n+1;r.busy=false;
+  if(r.next>=m.N)finishRun('Hotovo');
+}
+function showLast(b){
+  const img=$('#rImg');if(img.dataset.u)URL.revokeObjectURL(img.dataset.u);
+  img.dataset.u=URL.createObjectURL(b);img.src=img.dataset.u;img.classList.remove('hidden');
+}
+let batt=null;
+function initBattery(){
+  if(!navigator.getBattery||batt)return;
+  navigator.getBattery().then(b=>{batt=b}).catch(()=>{});
+}
+let lastEst=0;
+function uiRun(now){
+  const r=S.run;if(!r)return;const m=r.meta;
+  const waiting=now<m.start;
+  $('#rSt').textContent=waiting?'Čaká na štart':'Beží';
+  $('#rCnt').textContent=r.count+' / '+m.N;
+  $('#rEl').textContent=waiting?'-':fmtEl(now-m.start);
+  const nextAt=m.start+r.next*m.iv;
+  $('#rNext').textContent=r.next>=m.N?'-':fmtEl(Math.max(0,nextAt-now));
+  $('#rSize').textContent=fmtMB(r.bytes);
+  const w=[];
+  if(batt){$('#rBat').textContent=Math.round(batt.level*100)+' %'+(batt.charging?' (nabíja)':'');if(!batt.charging&&batt.level<.5)w.push('Pripoj nabíjačku, batéria klesá.')}
+  else $('#rBat').textContent='-';
+  if(document.hidden)w.push('Appka je na pozadí, snímanie je pozastavené.');
+  if(r.missed)w.push('Zmeškaných snímok: '+r.missed);
+  if(r.errs)w.push('Chýb pri snímaní: '+r.errs);
+  $('#rWarn').textContent=w.join(' ');
+  $('#dimT').textContent=r.count+' / '+m.N;
+  $('#dimS').textContent=(waiting?'čaká na štart':fmtEl(now-m.start))+(batt?'  ·  '+Math.round(batt.level*100)+' %':'');
+  if(now-lastEst>60000&&navigator.storage&&navigator.storage.estimate){
+    lastEst=now;navigator.storage.estimate().then(e=>{
+      if(e.quota&&e.usage/e.quota>.9&&S.run)$('#rWarn').textContent+=' Úložisko je takmer plné.';
+    }).catch(()=>{});
+  }
+}
+async function finishRun(msg){
+  const r=S.run;if(!r)return;
+  clearInterval(r.timer);r.meta.finished=true;
+  ev(msg);await putMeta(r.meta).catch(()=>{});
+  try{S.wl&&S.wl.release()}catch(e){}
+  S.run=null;$('#dim').classList.remove('on');
+  setUILock(false);
+  $('#startMsg').innerHTML='<span class="ok">'+msg+'. Snímky sú uložené v telefóne, stiahni ich nižšie.</span>';
+  await refreshResults();
+  $('#expCard').scrollIntoView({behavior:'smooth'});
+}
+document.addEventListener('visibilitychange',()=>{
+  if(!S.run)return;
+  if(document.hidden)ev('Appka odišla na pozadie');
+  else{ev('Appka sa vrátila do popredia');wl();tick()}
+});
+$('#btnStart').onclick=async()=>{
+  const idx=await frameIndex();
+  if(idx.length&&!S.armed){
+    S.armed=true;$('#btnStart').textContent='V telefóne sú staré snímky. Ťukni znova, vymažú sa';$('#btnStart').classList.add('arm');
+    setTimeout(()=>{S.armed=false;$('#btnStart').textContent='Spustiť time-lapse';$('#btnStart').classList.remove('arm')},5000);return;
+  }
+  S.armed=false;$('#btnStart').textContent='Spustiť time-lapse';$('#btnStart').classList.remove('arm');
+  startRun(null);
+};
+$('#btnDim').onclick=()=>$('#dim').classList.add('on');
+$('#dim').onclick=()=>$('#dim').classList.remove('on');
+(()=>{let t=null;const b=$('#btnStop');b.onclick=()=>{
+  if(t){clearTimeout(t);t=null;b.textContent='Zastaviť';b.classList.remove('arm');finishRun('Zastavené používateľom')}
+  else{b.textContent='Ťukni znova na zastavenie';b.classList.add('arm');t=setTimeout(()=>{t=null;b.textContent='Zastaviť';b.classList.remove('arm')},4000)}
+}})();
+$('#btnCam').onclick=async()=>{
+  if(S.track){stopCam();return}
+  try{await startCam()}catch(e){$('#capSum').innerHTML='<span class="bad">'+(e.name==='NotAllowedError'?'Kamera nie je povolená. V Chrome ťukni na ikonu zámku pri adrese a povoľ kameru.':e.message)+'</span>'}
+};
+$('#btnLock').onclick=lockAll;
+$('#facing').onchange=$('#res').onchange=async()=>{if(S.track){S.lockAdv={};try{await startCam()}catch(e){}}};
+
+/* ---------- Výsledky, ZIP, video ---------- */
+/*ZIP*/
+const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+function crc32(u8){let c=0xFFFFFFFF;for(let i=0;i<u8.length;i++)c=CRC_T[(c^u8[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0}
+function zipBuilder(){
+  const parts=[],cd=[],enc=new TextEncoder();let off=0;
+  const d=new Date(),dt=(d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1),dd=((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate();
+  return{
+    async add(name,data){
+      const u8=data instanceof Blob?new Uint8Array(await data.arrayBuffer()):(typeof data==='string'?enc.encode(data):data);
+      const crc=crc32(u8),nm=enc.encode(name),size=u8.length;
+      const h=new DataView(new ArrayBuffer(30));
+      h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint16(8,0,true);
+      h.setUint16(10,dt,true);h.setUint16(12,dd,true);h.setUint32(14,crc,true);h.setUint32(18,size,true);h.setUint32(22,size,true);
+      h.setUint16(26,nm.length,true);h.setUint16(28,0,true);
+      parts.push(h.buffer,nm,data instanceof Blob?data:u8);
+      cd.push({nm,crc,size,off});off+=30+nm.length+size;
+    },
+    finish(){
+      const cdStart=off;let cdSize=0;
+      cd.forEach(e=>{
+        const h=new DataView(new ArrayBuffer(46));
+        h.setUint32(0,0x02014b50,true);h.setUint16(4,20,true);h.setUint16(6,20,true);h.setUint16(8,0x0800,true);h.setUint16(10,0,true);
+        h.setUint16(12,dt,true);h.setUint16(14,dd,true);h.setUint32(16,e.crc,true);h.setUint32(20,e.size,true);h.setUint32(24,e.size,true);
+        h.setUint16(28,e.nm.length,true);h.setUint32(42,e.off,true);
+        parts.push(h.buffer,e.nm);cdSize+=46+e.nm.length;
+      });
+      const h=new DataView(new ArrayBuffer(22));
+      h.setUint32(0,0x06054b50,true);h.setUint16(8,cd.length,true);h.setUint16(10,cd.length,true);h.setUint32(12,cdSize,true);h.setUint32(16,cdStart,true);
+      parts.push(h.buffer);
+      return new Blob(parts,{type:'application/zip'});
+    }
+  };
+}
+/*ENDZIP*/
+function safeName(s){return (s||'timelapse').replace(/[^\p{L}\p{N} ._-]/gu,'').trim().replace(/\s+/g,'_')||'timelapse'}
+function saveBlob(blob,fn){
+  const u=URL.createObjectURL(blob),a=document.createElement('a');
+  a.href=u;a.download=fn;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(u),120000);
+}
+function csvFor(meta,list,seqStart){
+  const rows=['snimka,slot,cas_iso,uplynulo_s,velkost_B,subor'];
+  list.forEach((f,i)=>rows.push([seqStart+i+1,f.n+1,new Date(f.t).toISOString(),((f.t-meta.start)/1000).toFixed(1),f.size,'frame_'+pad(seqStart+i+1,6)+'.jpg'].join(',')));
+  return rows.join('\n');
+}
+async function refreshResults(){
+  S.index=await frameIndex();S.meta=await getMeta();
+  const has=S.index.length>0;
+  $('#expCard').classList.toggle('hidden',!has);
+  if(!has)return;
+  const m=S.meta||{},tot=S.index.reduce((a,b)=>a+b.size,0);
+  const first=S.index[0],last=S.index[S.index.length-1];
+  $('#expSum').innerHTML='<b>'+S.index.length+' snímok</b> · '+fmtMB(tot)+(m.name?' · '+m.name:'')+'<br>'+fmtDT(first.t)+' → '+fmtDT(last.t)+(m.N&&S.index.length<m.N?'<br><span class="warn">Plánovaných bolo '+m.N+', chýba '+(m.N-S.index.length)+'.</span>':'')+((m.events&&m.events.length)?'<br><details><summary>Záznam udalostí ('+m.events.length+')</summary>'+m.events.map(e=>'<p class="mono">'+e.replace(/</g,'&lt;')+'</p>').join('')+'</details>':'');
+  const sc=$('#scrub');sc.max=S.index.length-1;sc.value=S.index.length-1;showScrub();
+  buildParts();
+}
+async function showScrub(){
+  const i=+$('#scrub').value,f=S.index[i];if(!f)return;
+  const rec=await getFrame(f.n);if(!rec)return;
+  const img=$('#scrubImg');if(img.dataset.u)URL.revokeObjectURL(img.dataset.u);
+  img.dataset.u=URL.createObjectURL(rec.blob);img.src=img.dataset.u;
+  $('#scrubLab').textContent=(i+1)+' / '+S.index.length+' · '+fmtDT(f.t);
+}
+$('#scrub').addEventListener('input',showScrub);
+function planParts(){
+  const per=+$('#partSize').value,cap=1.2e9,out=[];let cur=[],bytes=0;
+  S.index.forEach((f,i)=>{
+    if(cur.length>=per||(cur.length&&bytes+f.size>cap)){out.push(cur);cur=[];bytes=0}
+    cur.push({...f,seq:i});bytes+=f.size;
+  });
+  if(cur.length)out.push(cur);return out;
+}
+function buildParts(){
+  const box=$('#parts');box.innerHTML='';
+  const ps=planParts();
+  ps.forEach((p,i)=>{
+    const b=document.createElement('button');
+    b.textContent='ZIP '+(i+1)+'/'+ps.length+' (snímky '+(p[0].seq+1)+'–'+(p[p.length-1].seq+1)+')';
+    b.onclick=()=>makeZip(p,i,ps.length,b);
+    box.appendChild(b);
+  });
+}
+$('#partSize').onchange=buildParts;
+async function makeZip(list,i,total,btn){
+  const prog=$('#zipProg');prog.classList.remove('hidden');prog.value=0;
+  const lab=btn.textContent;btn.disabled=true;
+  try{
+    const meta=S.meta||{},z=zipBuilder();
+    for(let k=0;k<list.length;k++){
+      const rec=await getFrame(list[k].n);
+      await z.add('frame_'+pad(list[k].seq+1,6)+'.jpg',rec.blob);
+      prog.value=(k+1)/list.length;
+      if(k%10===0)await sleep(0);
+    }
+    await z.add('log.csv',csvFor(meta,list,list[0].seq));
+    if(i===0){
+      const info={nazov:meta.name,poznamka:meta.note,interval_s:meta.iv/1000,trvanie_s:meta.du/1000,plan_snimok:meta.N,start:meta.start?new Date(meta.start).toISOString():null,popisok:{nazov:meta.sName,datum:meta.sDate,uplynuly:meta.sElap,cislo:meta.sNum,vlastny:meta.custom},kamera:meta.camSettings,zamknute:meta.lock,rozlisenie:meta.res,jpeg_kvalita:meta.q,udalosti:meta.events,prehliadac:meta.ua};
+      await z.add('nastavenia.json',JSON.stringify(info,null,2));
+    }
+    saveBlob(z.finish(),safeName(meta.name)+'_cast'+(i+1)+'z'+total+'.zip');
+  }catch(e){$('#vidMsg').innerHTML='<span class="bad">ZIP zlyhal: '+e.message+'</span>'}
+  btn.disabled=false;btn.textContent=lab;prog.classList.add('hidden');
+}
+$('#btnVideo').onclick=async()=>{
+  const btn=$('#btnVideo'),prog=$('#vidProg'),msg=$('#vidMsg');
+  if(!window.MediaRecorder){msg.innerHTML='<span class="bad">Tento prehliadač nevie nahrávať video. Použi ZIP a zloženie vo Fiji alebo ffmpeg.</span>';return}
+  const mime=['video/mp4;codecs=avc1','video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+  if(!mime){msg.textContent='Nepodporovaný formát videa.';return}
+  btn.disabled=true;prog.classList.remove('hidden');prog.value=0;
+  try{
+    const fps=+$('#fps').value,idx=S.index;
+    const first=await getFrame(idx[0].n);const b0=await createImageBitmap(first.blob);
+    const sc=Math.min(1,1920/b0.width);const W=Math.round(b0.width*sc/2)*2,H=Math.round(b0.height*sc/2)*2;b0.close();
+    const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');
+    const stream=c.captureStream(0),vt=stream.getVideoTracks()[0];
+    const rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:8e6});
+    const chunks=[];rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+    const done=new Promise(r=>rec.onstop=r);
+    rec.start(1000);
+    for(let i=0;i<idx.length;i++){
+      const t0=performance.now();
+      const r=await getFrame(idx[i].n);const bm=await createImageBitmap(r.blob);
+      x.drawImage(bm,0,0,W,H);bm.close();
+      if(vt.requestFrame)vt.requestFrame();
+      prog.value=(i+1)/idx.length;msg.textContent='Skladám video: snímka '+(i+1)+' / '+idx.length;
+      const wait=1000/fps-(performance.now()-t0);if(wait>0)await sleep(wait);
+    }
+    await sleep(300);rec.stop();await done;
+    const ext=mime.startsWith('video/mp4')?'mp4':'webm';
+    saveBlob(new Blob(chunks,{type:mime.split(';')[0]}),safeName((S.meta||{}).name)+'.'+ext);
+    msg.innerHTML='<span class="ok">Video je hotové ('+ext+', '+W+'×'+H+', '+fps+' FPS).</span>';
+  }catch(e){msg.innerHTML='<span class="bad">Video zlyhalo: '+e.message+'</span>'}
+  btn.disabled=false;prog.classList.add('hidden');
+};
+(()=>{let t=null;const b=$('#btnClear');b.onclick=async()=>{
+  if(t){clearTimeout(t);t=null;b.textContent='Vymazať všetky snímky z telefónu';b.classList.remove('arm');
+    await tx('frames','readwrite',s=>s.clear());await tx('meta','readwrite',s=>s.clear());S.index=[];S.meta=null;
+    $('#expCard').classList.add('hidden');$('#banner').classList.add('hidden');updateSummary();}
+  else{b.textContent='Naozaj? Ťukni znova, snímky sa nenávratne zmažú';b.classList.add('arm');t=setTimeout(()=>{t=null;b.textContent='Vymazať všetky snímky z telefónu';b.classList.remove('arm')},5000)}
+}})();
+
+/* ---------- Štart stránky ---------- */
+(async()=>{
+  if(!window.isSecureContext||!navigator.mediaDevices)$('#noSecure').classList.remove('hidden');
+  updateSummary();
+  try{
+    await refreshResults();
+    const m=S.meta;
+    if(m&&S.index.length){
+      const end=m.start+m.du+m.iv;
+      if(!m.finished&&Date.now()<end){
+        $('#banner').classList.remove('hidden');
+        $('#bannerTxt').textContent=(m.name||'Pokus')+': '+S.index.length+' snímok uložených. Snímanie sa prerušilo (zatvorená karta, reštart). Môžeš pokračovať, chýbajúce snímky sa preskočia.';
+        $('#btnResume').onclick=()=>{$('#banner').classList.add('hidden');startRun(m)};
+        $('#btnGoExport').onclick=()=>{$('#banner').classList.add('hidden');$('#expCard').scrollIntoView({behavior:'smooth'})};
+      }
+    }
+  }catch(e){}
+})();
+</script>
+</body>
+</html>
